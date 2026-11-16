@@ -7,3 +7,10 @@ bancho
 ripple.sql
 *.crt
 *.key
+
+/config.json
+/config.local.json
+/.research/
+/.tools/
+/.cache/
+/data/

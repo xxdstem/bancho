@@ -4,11 +4,16 @@ import (
 	"bancho/common"
 	"bancho/common/log"
 	"bancho/handlers"
+	"bancho/lazer"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"io"
 	"io/ioutil"
+	stdlog "log"
 	"net/http"
 	"os"
 	"strconv"
@@ -32,9 +37,14 @@ func (w gzipResponseWriter) Write(b []byte) (int, error) {
 }
 
 type Config struct {
-	DSN   string `json:"dsn"`
-	Port  int    `json:"port"`
-	Debug bool   `json:"debug"`
+	DSN           string        `json:"dsn"`
+	Port          int           `json:"port"`
+	Debug         bool          `json:"debug"`
+	ListenAddress string        `json:"listen_address"`
+	TLSCertFile   string        `json:"tls_cert_file"`
+	TLSKeyFile    string        `json:"tls_key_file"`
+	LogFile       string        `json:"log_file"`
+	Lazer         *lazer.Config `json:"lazer"`
 }
 
 type ConnectionHandler struct{}
@@ -92,39 +102,120 @@ func (c ConnectionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 }
 
-func initConfig() {
-	jsonFile, err := os.Open("config.json")
-	// if we os.Open returns an error then handle it
+func initConfig(path string) error {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		log.Error(err)
-		return
+		return fmt.Errorf("read configuration: %w", err)
 	}
-	byteValue, err := ioutil.ReadAll(jsonFile)
-	if err != nil {
-		log.Error(err)
-		return
+	cnf = Config{}
+	if err := json.Unmarshal(data, &cnf); err != nil {
+		return fmt.Errorf("decode configuration: %w", err)
 	}
-	json.Unmarshal(byteValue, &cnf)
+	if dsn := os.Getenv("BANCHO_DSN"); dsn != "" {
+		cnf.DSN = dsn
+	}
+	if cnf.DSN == "" && !testAuthEnabled() {
+		return fmt.Errorf("set dsn in configuration or BANCHO_DSN")
+	}
+	if cnf.LogFile == "" {
+		cnf.LogFile = "data/bancho.log"
+	}
+	if cnf.Port < 0 || cnf.Port > 65535 {
+		return fmt.Errorf("invalid port")
+	}
+	if cnf.Lazer != nil {
+		if secret := os.Getenv("BANCHO_LAZER_CLIENT_SECRET"); secret != "" {
+			cnf.Lazer.ClientSecret = secret
+		}
+	}
+	return nil
 }
 
 func main() {
-	initConfig()
-	common.Init()
-	db, err := sqlx.Open("mysql", cnf.DSN)
+	configPath := flag.String("config", "config.json", "configuration file")
+	flag.Parse()
+	if err := run(*configPath); err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
+}
+
+func run(configPath string) error {
+	if err := initConfig(configPath); err != nil {
+		return err
+	}
+	closeLogging, err := setupLogging(cnf.LogFile)
 	if err != nil {
-		log.Error("Error while connecting to mysql!", err)
-		panic(nil)
+		return err
+	}
+	defer closeLogging()
+	stdlog.Printf("server: logging to %s", cnf.LogFile)
+	common.Init()
+	db, err := connectDatabase(cnf.DSN)
+	if err != nil && !testAuthEnabled() {
+		return fmt.Errorf("connect to mysql: %w", err)
 	}
 	common.DB = db
-	log.Info("connected to mysql!")
-	defer common.DB.Close()
-	handler := &ConnectionHandler{}
-	err = startProxy(handler)
-	if err != nil {
-		log.Error("", err)
-		panic(err)
+	var repo lazer.Repository
+	if db != nil {
+		defer db.Close()
+		repo = &lazer.RippleRepository{DB: db}
+		stdlog.Printf("server: connected to mysql")
+	} else {
+		stdlog.Printf("server: mysql unavailable; serving the enabled test account without a database")
 	}
-	log.Info("Listening on :%d\n", cnf.Port)
+	var stableHandler http.Handler = &ConnectionHandler{}
+	if db == nil {
+		stableHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "Stable requires a database. The lazer test account is available via /oauth/token.", http.StatusServiceUnavailable)
+		})
+	}
+	var lazerHandler http.Handler
+	if cnf.Lazer != nil && cnf.Lazer.Enabled {
+		if ripple, ok := repo.(*lazer.RippleRepository); ok {
+			ripple.AssetBaseURL = cnf.Lazer.AssetBaseURL
+		}
+		api, err := lazer.NewServer(repo, *cnf.Lazer)
+		if err != nil {
+			return fmt.Errorf("initialize lazer: %w", err)
+		}
+		defer api.Close()
+		lazerHandler = api
+		stdlog.Printf("%s", api.String())
+	}
+	return startProxy(routeHandler(stableHandler, lazerHandler))
+}
 
-	//http.ListenAndServe(fmt.Sprintf(":%d", cnf.Port), handler)
+func testAuthEnabled() bool {
+	return cnf.Lazer != nil && cnf.Lazer.Enabled && cnf.Lazer.TestAuthEnabled
+}
+
+func connectDatabase(dsn string) (*sqlx.DB, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("no database configured")
+	}
+	db, err := sqlx.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(5 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func routeHandler(stable http.Handler, api http.Handler) http.Handler {
+	return lazer.LogRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if api != nil && lazer.Handles(r.URL.Path) {
+			api.ServeHTTP(w, r)
+			return
+		}
+		stable.ServeHTTP(w, r)
+	}))
 }

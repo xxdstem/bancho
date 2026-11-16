@@ -1,0 +1,22 @@
+// Copy to osu.Game/Online/DevelopmentEndpointConfiguration.cs in your ppy/osu checkout.
+using System;
+
+namespace osu.Game.Online
+{
+    public class DevelopmentEndpointConfiguration : EndpointConfiguration
+    {
+        public DevelopmentEndpointConfiguration()
+        {
+            WebsiteUrl = APIUrl = (Environment.GetEnvironmentVariable("BANCHO_LAZER_URL")
+                ?? "http://localhost:8080").TrimEnd('/');
+            APIClientID = Environment.GetEnvironmentVariable("BANCHO_LAZER_CLIENT_ID") ?? "5";
+            APIClientSecret = Environment.GetEnvironmentVariable("BANCHO_LAZER_CLIENT_SECRET")
+                ?? throw new InvalidOperationException("Set BANCHO_LAZER_CLIENT_SECRET to match the private server.");
+            SpectatorUrl = $"{APIUrl}/signalr/spectator";
+            MetadataUrl = $"{APIUrl}/signalr/metadata";
+            MultiplayerUrl = $"{APIUrl}/signalr/multiplayer";
+            LivenessProbeUrl = $"{APIUrl}/healthz";
+            BeatmapSubmissionServiceUrl = null;
+        }
+    }
+}

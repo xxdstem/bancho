@@ -7,14 +7,14 @@ import (
 
 func UserData(user *common.User) packets.FinalPacket {
 	packetData := []packets.Packet{
-		{user.ID, packets.SINT32},
-		{user.Name, packets.STRING},
-		{27, packets.BYTE},
-		{56, packets.BYTE},
-		{0, packets.BYTE},
-		{0.0, packets.FLOAT},
-		{0.0, packets.FLOAT},
-		{0, packets.UINT32}, //rank?
+		{Data: user.ID, Type: packets.SINT32},
+		{Data: user.Name, Type: packets.STRING},
+		{Data: 27, Type: packets.BYTE},
+		{Data: 56, Type: packets.BYTE},
+		{Data: 0, Type: packets.BYTE},
+		{Data: 0.0, Type: packets.FLOAT},
+		{Data: 0.0, Type: packets.FLOAT},
+		{Data: 0, Type: packets.UINT32}, //rank?
 	}
 	return packets.MakePacket(83, packetData)
 }
@@ -33,24 +33,24 @@ func OnlinePlayers() packets.FinalPacket {
 			i++
 		}
 	}
-	return packets.MakePacket(96, []packets.Packet{{users[:i], packets.INT_LIST}})
+	return packets.MakePacket(96, []packets.Packet{{Data: users[:i], Type: packets.INT_LIST}})
 }
 
 func UserDataFull(user *common.User) packets.FinalPacket {
 	packetData := []packets.Packet{
-		{user.ID, packets.SINT32},
-		{user.Status.Status, packets.BYTE},       //a id
-		{user.Status.Text, packets.STRING},       //a text
-		{user.Status.MD5, packets.STRING},        //a md5
-		{user.Status.Mods, packets.SINT32},       //mods
-		{user.Stats.Mode, packets.BYTE},          //gm
-		{user.Status.BeatmapID, packets.SINT32},  //bid
-		{user.Stats.RankedScore, packets.UINT64}, // rankedscore
-		{user.Stats.Accuracy, packets.FLOAT},     //accuracy
-		{user.Stats.PlayCount, packets.UINT32},   // playcount
-		{user.Stats.TotalScore, packets.UINT64},  // totalScore
-		{user.Stats.Rank, packets.UINT32},        // gameRank
-		{user.Stats.PP, packets.UINT16},          // pp
+		{Data: user.ID, Type: packets.SINT32},
+		{Data: user.Status.Status, Type: packets.BYTE},       //a id
+		{Data: user.Status.Text, Type: packets.STRING},       //a text
+		{Data: user.Status.MD5, Type: packets.STRING},        //a md5
+		{Data: user.Status.Mods, Type: packets.SINT32},       //mods
+		{Data: user.Stats.Mode, Type: packets.BYTE},          //gm
+		{Data: user.Status.BeatmapID, Type: packets.SINT32},  //bid
+		{Data: user.Stats.RankedScore, Type: packets.UINT64}, // rankedscore
+		{Data: user.Stats.Accuracy, Type: packets.FLOAT},     //accuracy
+		{Data: user.Stats.PlayCount, Type: packets.UINT32},   // playcount
+		{Data: user.Stats.TotalScore, Type: packets.UINT64},  // totalScore
+		{Data: user.Stats.Rank, Type: packets.UINT32},        // gameRank
+		{Data: user.Stats.PP, Type: packets.UINT16},          // pp
 
 	}
 	return packets.MakePacket(11, packetData)
@@ -58,15 +58,15 @@ func UserDataFull(user *common.User) packets.FinalPacket {
 
 func ChannelJoin(ch *common.Channel) packets.FinalPacket {
 	return packets.MakePacket(64, []packets.Packet{
-		{ch.ClientName, packets.STRING},
+		{Data: ch.ClientName, Type: packets.STRING},
 	})
 }
 
 func ChannelInfo(ch *common.Channel) packets.FinalPacket {
 	return packets.MakePacket(65, []packets.Packet{
-		{ch.Name, packets.STRING},
-		{ch.Description, packets.STRING},
-		{ch.Stream.Clients(), packets.UINT16},
+		{Data: ch.Name, Type: packets.STRING},
+		{Data: ch.Description, Type: packets.STRING},
+		{Data: ch.Stream.Clients(), Type: packets.UINT16},
 	})
 }
 
@@ -78,40 +78,40 @@ func MatchDataFull(m *common.Match, packetID uint16, censored bool) packets.Fina
 		password = m.Password
 	}
 	pack := []packets.Packet{
-		{uint16(m.ID), packets.UINT16},
-		{byte(0), packets.BYTE}, // m.InProgress
-		{byte(0), packets.BYTE},
-		{uint32(m.Settings.Mods), packets.UINT32},
-		{m.Name, packets.STRING},
-		{password, packets.STRING},
-		{m.Beatmap.Name, packets.STRING},
-		{m.Beatmap.ID, packets.UINT32},
-		{m.Beatmap.MD5, packets.STRING},
+		{Data: uint16(m.ID), Type: packets.UINT16},
+		{Data: byte(0), Type: packets.BYTE}, // m.InProgress
+		{Data: byte(0), Type: packets.BYTE},
+		{Data: uint32(m.Settings.Mods), Type: packets.UINT32},
+		{Data: m.Name, Type: packets.STRING},
+		{Data: password, Type: packets.STRING},
+		{Data: m.Beatmap.Name, Type: packets.STRING},
+		{Data: m.Beatmap.ID, Type: packets.UINT32},
+		{Data: m.Beatmap.MD5, Type: packets.STRING},
 	}
 	for _, slot := range m.Players {
-		pack = append(pack, packets.Packet{slot.Status, packets.BYTE})
+		pack = append(pack, packets.Packet{Data: slot.Status, Type: packets.BYTE})
 	}
 	for _, slot := range m.Players {
-		pack = append(pack, packets.Packet{slot.Team, packets.BYTE})
+		pack = append(pack, packets.Packet{Data: slot.Team, Type: packets.BYTE})
 	}
 	for _, slot := range m.Players {
 		if slot.User != nil {
-			pack = append(pack, packets.Packet{uint32(slot.User.ID), packets.UINT32})
+			pack = append(pack, packets.Packet{Data: uint32(slot.User.ID), Type: packets.UINT32})
 		}
 	}
 	pack = append(pack,
-		packets.Packet{m.HostID, packets.SINT32},
-		packets.Packet{m.Settings.GameMode, packets.BYTE},
-		packets.Packet{m.Settings.ScoringType, packets.BYTE},
-		packets.Packet{m.Settings.TeamType, packets.BYTE},
-		packets.Packet{m.Settings.ModMode, packets.BYTE},
+		packets.Packet{Data: m.HostID, Type: packets.SINT32},
+		packets.Packet{Data: m.Settings.GameMode, Type: packets.BYTE},
+		packets.Packet{Data: m.Settings.ScoringType, Type: packets.BYTE},
+		packets.Packet{Data: m.Settings.TeamType, Type: packets.BYTE},
+		packets.Packet{Data: m.Settings.ModMode, Type: packets.BYTE},
 	)
 	if m.Settings.ModMode == 1 {
 		for _, slot := range m.Players {
-			pack = append(pack, packets.Packet{uint32(slot.Mods), packets.UINT32})
+			pack = append(pack, packets.Packet{Data: uint32(slot.Mods), Type: packets.UINT32})
 		}
 	}
-	pack = append(pack, packets.Packet{0, packets.UINT32})
+	pack = append(pack, packets.Packet{Data: 0, Type: packets.UINT32})
 
 	return packets.MakePacket(packetID, pack)
 }

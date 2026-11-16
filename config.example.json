@@ -1,0 +1,20 @@
+{
+  "dsn": "",
+  "listen_address": "127.0.0.1:8080",
+  "port": 8080,
+  "debug": false,
+  "log_file": "data/bancho.log",
+  "tls_cert_file": "",
+  "tls_key_file": "",
+  "lazer": {
+    "enabled": true,
+    "test_auth_enabled": false,
+    "public_url": "http://localhost:8080",
+    "oauth_client_id": "5",
+    "oauth_client_secret": "",
+    "state_file": "data/lazer-state.json",
+    "beatmap_directory": "data/beatmapsets",
+    "download_base_url": "",
+    "asset_base_url": "https://assets.ppy.sh"
+  }
+}
