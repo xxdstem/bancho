@@ -37,14 +37,20 @@ func (w gzipResponseWriter) Write(b []byte) (int, error) {
 }
 
 type Config struct {
-	DSN           string        `json:"dsn"`
-	Port          int           `json:"port"`
-	Debug         bool          `json:"debug"`
-	ListenAddress string        `json:"listen_address"`
-	TLSCertFile   string        `json:"tls_cert_file"`
-	TLSKeyFile    string        `json:"tls_key_file"`
-	LogFile       string        `json:"log_file"`
-	Lazer         *lazer.Config `json:"lazer"`
+	DSN                       string                `json:"dsn"`
+	Port                      int                   `json:"port"`
+	Debug                     bool                  `json:"debug"`
+	ListenAddress             string                `json:"listen_address"`
+	TLSCertFile               string                `json:"tls_cert_file"`
+	TLSKeyFile                string                `json:"tls_key_file"`
+	TLSAdditionalCertificates []TLSCertificateFiles `json:"tls_additional_certificates"`
+	LogFile                   string                `json:"log_file"`
+	Lazer                     *lazer.Config         `json:"lazer"`
+}
+
+type TLSCertificateFiles struct {
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
 }
 
 type ConnectionHandler struct{}

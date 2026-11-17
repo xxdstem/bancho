@@ -43,7 +43,6 @@ type Server struct {
 	chat     *chatService
 	realtime *realtimeService
 	logger   *log.Logger
-	avatars *avatarService
 }
 type rateWindow struct {
 	Start time.Time
@@ -86,7 +85,6 @@ func NewServer(repo Repository, config Config) (*Server, error) {
 	s := &Server{repo: repo, state: state, config: config, clock: time.Now, limits: make(map[string]rateWindow), logger: log.Default()}
 	s.chat = newChatService(s)
 	s.realtime = newRealtimeService(s)
-	s.avatars = newAvatarService()
 	if config.TestAuthEnabled {
 		s.logger.Printf("lazer: test authentication enabled username=%q user_id=%d; database is optional", "test", TestUserID)
 	}
@@ -97,7 +95,7 @@ func NewServer(repo Repository, config Config) (*Server, error) {
 func Handles(path string) bool {
 	path = canonicalPath(path)
 	return path == "/oauth/token" || path == "/healthz" || path == "/assets/default-avatar.png" ||
-		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/") || strings.HasPrefix(path,"/avatars/")
+		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/")
 }
 
 func canonicalPath(path string) string {
@@ -123,7 +121,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	if strings.HasPrefix(r.URL.Path,"/avatars/"){s.serveUserAvatar(w,r);return}
 	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 		writeJSON(w, 200, map[string]string{"status": "up"})
 		return

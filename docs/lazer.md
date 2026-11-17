@@ -11,6 +11,7 @@
 | Вход | OAuth password grant, обычный пароль существующего stable-аккаунта; `bcrypt(MD5(password))`, в том числе `$2y$` |
 | Сессии | Непрозрачные случайные access/refresh-токены, час действия access, 30 дней refresh, ротация и отзыв |
 | Пользователи | Существующие ID и имена, профили, статистика osu/taiko/fruits/mania из `users_stats` |
+| Аватарки | `https://a.ppy.sh/{USERID}` в профилях, чате и лидербордах; адрес `a.ppy.sh` направлен на `95.216.193.66` через hosts |
 | Карты | Существующие ID, beatmapset ID и MD5; поиск, наборы и отдельные сложности |
 | Загрузка карт | Локальные `<beatmapset_id>.osz` или настроенный HTTP(S)-источник архивов |
 | Сольные результаты | Выдача play token, привязка к аккаунту/карте/режиму, сохранение результата, список recent и просмотр результата |
@@ -132,7 +133,16 @@ Get-Content .\data\bancho.log -Tail 60 -Wait
 ```text
 127.0.0.1 osu.ppy.sh
 127.0.0.1 spectator.osu.ppy.sh
+95.216.193.66 a.ppy.sh
 ```
+
+Аватарки клиент загружает напрямую с `https://a.ppy.sh/{USERID}`. Это имя проходит проверку доверенных доменов lazer. На `95.216.193.66` используется предоставленный `ce.crt`, уже установленный в доверенные хранилища Windows. Настройку hosts можно повторить из PowerShell с правами администратора:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Set-LazerAvatarHost.ps1
+```
+
+Скрипт меняет только запись `a.ppy.sh`, сохраняет остальные имена и создаёт резервную копию hosts в `data/backups`.
 
 Для этого варианта дополнительно нужны:
 
@@ -172,6 +182,23 @@ Import-Certificate -FilePath 'C:\Users\webdew2\bancho\data\tls\bancho-local-ca.c
 ```
 
 Для обычного клиента также нужны порт 443, `public_url`, OAuth-параметры и маршруты из предыдущего раздела. Клиенту передаётся публичный `.cer`; приватные `.key` остаются на сервере. Весь каталог `data/` исключён из Git. На сгенерированных файлах проверены совпадение ключа, цепочка доверия и локальные HTTPS-соединения с каждым именем SAN без установки CA в Windows.
+
+В текущем локальном `config.json` основной сертификат заменён на предоставленные `ce.crt` / `ce.key`. У `ce.crt` SAN содержит только `*.ppy.sh`: он подходит для `osu.ppy.sh` и `a.ppy.sh`, но не для `spectator.osu.ppy.sh`. Поэтому для spectator сохранена прежняя пара, которую Go выбирает по SNI:
+
+```json
+{
+  "tls_cert_file": "ce.crt",
+  "tls_key_file": "ce.key",
+  "tls_additional_certificates": [
+    {
+      "cert_file": "data/tls/server.crt",
+      "key_file": "data/tls/private/server.key"
+    }
+  ]
+}
+```
+
+Для spectator по-прежнему нужен доверенный `data/tls/bancho-local-ca.cer` из команды установки выше. Сертификаты и ключи не изменяются; `*.crt` и `*.key` исключены из Git.
 
 ## Проверки и исходники протокола
 

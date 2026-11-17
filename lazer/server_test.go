@@ -191,7 +191,7 @@ func TestOAuthStablePasswordAndTokenLifecycle(t *testing.T) {
 	}
 	tokens := login(t, s, "  test_player  ")
 	status, body := request(t, s.HTTP, "GET", "/api/v2/me/mania", tokens.AccessToken, "", nil)
-	if status != 200 || !bytes.Contains(body, []byte(`"playmode":"mania"`)) {
+	if status != 200 || !bytes.Contains(body, []byte(`"playmode":"mania"`)) || !bytes.Contains(body, []byte(`"avatar_url":"https://a.ppy.sh/1"`)) {
 		t.Fatalf("profile %d: %s", status, body)
 	}
 	if bytes.Contains(body, []byte("password")) {

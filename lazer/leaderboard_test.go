@@ -97,7 +97,7 @@ func TestLeaderboardUserSummaryOmitsUnloadedStatistics(t *testing.T) {
 func TestLeaderboardReturnsStablePlayersAndPersonalPosition(t *testing.T) {
 	s := startTestServer(t)
 	beatmap, _ := s.Repo.Beatmap(nil, BeatmapLookup{ID: 11})
-	first := legacyScoreRow{ID: 101, UserID: 2, Mode: 0, Total: 1000000, Count300: 100, Rank: "X"}.score(beatmap)
+	first := legacyScoreRow{ID: 101, UserID: 2, Username: "Other Player", Country: "RU", Privileges: 3, Mode: 0, Total: 1000000, Count300: 100, Rank: "X"}.score(beatmap)
 	second := legacyScoreRow{ID: 102, UserID: 1, Mode: 0, Total: 900000, Count300: 90, Count100: 10, Rank: "A"}.score(beatmap)
 	s.Repo.leaderboard = Leaderboard{Scores: []Score{first, second}, ScoreCount: 2, UserScore: &ScoreWithPosition{Position: 2, Score: second}}
 	token := issueForTest(t, s, 1)
@@ -111,6 +111,9 @@ func TestLeaderboardReturnsStablePlayersAndPersonalPosition(t *testing.T) {
 	}
 	if board.ScoreCount != 2 || len(board.Scores) != 2 || board.Scores[0].User == nil || board.Scores[0].User.Username != "Other Player" || board.UserScore == nil || board.UserScore.Position != 2 || board.UserScore.Score.User.Username != "Test Player" {
 		t.Fatalf("incomplete score cards: %s", body)
+	}
+	if board.Scores[0].User.AvatarURL != "https://a.ppy.sh/2" || board.UserScore.Score.User.AvatarURL != "https://a.ppy.sh/1" {
+		t.Fatalf("incorrect leaderboard avatars: %s", body)
 	}
 	status, body = request(t, s.HTTP, "GET", "/api/v2/beatmaps/11/scores/users/1?mode=osu", token.AccessToken, "", nil)
 	if status != 200 || !bytes.Contains(body, []byte(`"position":2`)) {

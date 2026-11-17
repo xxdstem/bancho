@@ -6,6 +6,7 @@
   "log_file": "data/bancho.log",
   "tls_cert_file": "",
   "tls_key_file": "",
+  "tls_additional_certificates": [],
   "lazer": {
     "enabled": true,
     "test_auth_enabled": false,

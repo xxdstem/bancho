@@ -38,8 +38,9 @@ func startProxy(handler http.Handler) error {
 			}
 		}
 	}
-	if (certFile == "") != (keyFile == "") {
-		return fmt.Errorf("both tls_cert_file and tls_key_file are required for TLS")
+	tlsConfig, err := loadServerTLS(certFile, keyFile, cnf.TLSAdditionalCertificates)
+	if err != nil {
+		return err
 	}
 	address := cnf.ListenAddress
 	if address == "" {
@@ -54,10 +55,37 @@ func startProxy(handler http.Handler) error {
 		address = ":" + strconv.Itoa(port)
 	}
 	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		TLSConfig: tlsConfig}
 	stdlog.Printf("server: listening on %s tls=%t", address, certFile != "")
 	if certFile != "" {
-		return server.ListenAndServeTLS(certFile, keyFile)
+		return server.ListenAndServeTLS("", "")
 	}
 	return server.ListenAndServe()
+}
+
+func loadServerTLS(certFile, keyFile string, additional []TLSCertificateFiles) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if (certFile == "") != (keyFile == "") {
+		return nil, fmt.Errorf("both tls_cert_file and tls_key_file are required for TLS")
+	}
+	if certFile == "" {
+		if len(additional) != 0 {
+			return nil, fmt.Errorf("tls_additional_certificates requires a primary TLS certificate")
+		}
+		return config, nil
+	}
+	files := append([]TLSCertificateFiles{{CertFile: certFile, KeyFile: keyFile}}, additional...)
+	for _, pair := range files {
+		if pair.CertFile == "" || pair.KeyFile == "" {
+			return nil, fmt.Errorf("each TLS certificate requires cert_file and key_file")
+		}
+		certificate, err := tls.LoadX509KeyPair(pair.CertFile, pair.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("load TLS certificate %q: %w", pair.CertFile, err)
+		}
+		config.Certificates = append(config.Certificates, certificate)
+	}
+	// crypto/tls selects the first compatible certificate for the client's SNI.
+	// A second certificate can cover spectator.osu.ppy.sh alongside *.ppy.sh.
+	return config, nil
 }
