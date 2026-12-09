@@ -9,11 +9,31 @@ import (
 	"testing"
 )
 
+func TestClassicScoreDisplay(t *testing.T) {
+	maximum := map[string]int{"great": 124, "large_tick_hit": 20, "large_bonus": 2}
+	points := [...]int64{593379, 234584, 423037, 987654}
+	for mode, want := range points {
+		score := Score{RulesetID: mode, TotalScore: 987654, MaximumStatistics: maximum}
+		classic, err := classicTotal(score)
+		if err != nil || classic != want {
+			t.Fatalf("%s Classic score is %d, want %d, error %v", modeNames[mode], classic, want, err)
+		}
+		score.TotalScore = legacyClientTotal(want, mode, maximum)
+		displayed, err := classicTotal(score)
+		if err != nil || displayed != want {
+			t.Fatalf("%s client displays %d for stable score %d, error %v", modeNames[mode], displayed, want, err)
+		}
+	}
+}
+
 func TestStableScoreCardPreservesLegacyIdentityAndMods(t *testing.T) {
 	row := legacyScoreRow{ID: 123, UserID: 2, Mode: 3, Total: 987654, MaxCombo: 150, CountGeki: 100, Mods: (1 << 9) | (1 << 6), Rank: "SS", PP: sql.NullFloat64{Float64: 123.45, Valid: true}, Accuracy: sql.NullFloat64{Float64: 100, Valid: true}, Time: 1234567890}
 	score := row.score(Beatmap{ID: 11, MaxCombo: 150})
 	if score.ID != 123 || score.LegacyScoreID == nil || *score.LegacyScoreID != 123 || score.LegacyTotalScore == nil || *score.LegacyTotalScore != 987654 || score.BeatmapID != 11 || score.UserID != 2 {
 		t.Fatal("legacy identity or classic score changed")
+	}
+	if score.ClassicTotalScore == nil || *score.ClassicTotalScore != 987654 {
+		t.Fatal("classic leaderboard points differ from the stable score")
 	}
 	if score.Accuracy != 1 || score.PP == nil || *score.PP != 123.45 || score.Rank != "X" || !score.Ranked || !score.Passed || score.HasReplay {
 		t.Fatal("legacy score metadata mapped incorrectly")

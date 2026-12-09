@@ -109,7 +109,7 @@ func (s *developmentRepository) Leaderboard(ctx context.Context, beatmap Beatmap
 	if s.base == nil {
 		return Leaderboard{Scores: []Score{}}, nil
 	}
-	if query.UserID == TestUserID {
+	if query.UserID == TestUserID && len(query.localScores) == 0 {
 		query.UserID = 0
 	}
 	return s.base.Leaderboard(ctx, beatmap, query)

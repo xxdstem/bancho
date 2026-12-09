@@ -38,12 +38,18 @@ type Ticket struct {
 type UserOptions struct {
 	PMFriendsOnly bool `json:"pm_friends_only"`
 }
+type storedScore struct {
+	Score
+	Checksum string `json:"beatmap_checksum,omitempty"`
+	ModMask  uint32 `json:"legacy_mods,omitempty"`
+}
+
 type stateData struct {
 	Version           int                          `json:"version"`
 	NextID            int64                        `json:"next_id"`
 	Sessions          map[string]Session           `json:"sessions"`
 	Tickets           map[string]Ticket            `json:"tickets"`
-	Scores            map[string]Score             `json:"scores"`
+	Scores            map[string]storedScore       `json:"scores"`
 	SubmissionDigests map[string]string            `json:"submission_digests"`
 	Options           map[string]UserOptions       `json:"options"`
 	Relations         map[string]map[string]string `json:"relations"`
@@ -62,7 +68,7 @@ func OpenState(path string) (*State, error) {
 		return nil, errors.New("lazer state_file is required")
 	}
 	s := &State{path: path, data: stateData{Version: 1, NextID: 1_000_000_000_000,
-		Sessions: map[string]Session{}, Tickets: map[string]Ticket{}, Scores: map[string]Score{}, SubmissionDigests: map[string]string{},
+		Sessions: map[string]Session{}, Tickets: map[string]Ticket{}, Scores: map[string]storedScore{}, SubmissionDigests: map[string]string{},
 		Options: map[string]UserOptions{}, Relations: map[string]map[string]string{}, Favourites: map[string]map[string]bool{}}}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -248,7 +254,7 @@ func (s *State) ticket(id int64) (Ticket, bool) {
 	return ticket, ok
 }
 
-func (s *State) submit(ticket Ticket, score Score, digest string, now time.Time) error {
+func (s *State) submit(ticket Ticket, score Score, modMask uint32, digest string, now time.Time) error {
 	return s.update(func(data *stateData) error {
 		current, ok := data.Tickets[idKey(ticket.ID)]
 		if !ok || current != ticket || !now.Before(current.ExpiresAt) {
@@ -258,23 +264,24 @@ func (s *State) submit(ticket Ticket, score Score, digest string, now time.Time)
 			return errors.New("local score storage is full")
 		}
 		delete(data.Tickets, idKey(ticket.ID))
-		data.Scores[idKey(ticket.ID)] = score
+		data.Scores[idKey(ticket.ID)] = storedScore{Score: score, Checksum: ticket.Checksum, ModMask: modMask}
 		data.SubmissionDigests[idKey(ticket.ID)] = digest
 		return nil
 	})
 }
 
-func (s *State) submissionDigest(id int64) string {
+func (s *State) submission(id int64) (Ticket, Score, string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data.SubmissionDigests[idKey(id)]
+	key := idKey(id)
+	return s.data.Tickets[key], s.data.Scores[key].Score, s.data.SubmissionDigests[key]
 }
 
 func (s *State) score(id int64) (Score, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	score, ok := s.data.Scores[idKey(id)]
-	return score, ok
+	return score.Score, ok
 }
 
 func (s *State) scores() []Score {
@@ -282,9 +289,27 @@ func (s *State) scores() []Score {
 	defer s.mu.RUnlock()
 	scores := make([]Score, 0, len(s.data.Scores))
 	for _, score := range s.data.Scores {
-		scores = append(scores, score)
+		scores = append(scores, score.Score)
 	}
 	return scores
+}
+
+func (s *State) classicBests(beatmap Beatmap, mode int, mods *uint32) map[int64]Score {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	best := map[int64]Score{}
+	for _, entry := range s.data.Scores {
+		if !entry.Ranked || !entry.Passed || entry.ClassicTotalScore == nil || entry.Checksum == "" ||
+			entry.BeatmapID != beatmap.ID || entry.Checksum != beatmap.Checksum || entry.RulesetID != mode ||
+			(mods != nil && entry.ModMask != *mods) {
+			continue
+		}
+		previous, exists := best[entry.UserID]
+		if !exists || aheadOnLeaderboard(*entry.ClassicTotalScore, entry.ID, *previous.ClassicTotalScore, previous.ID) {
+			best[entry.UserID] = entry.Score
+		}
+	}
+	return best
 }
 
 func (s *State) options(id int64) UserOptions {

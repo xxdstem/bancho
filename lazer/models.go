@@ -198,6 +198,8 @@ type LeaderboardQuery struct {
 	Mods    *uint32
 	Limit   int
 	Offset  int
+
+	localScores []Score
 }
 
 type ScoreWithPosition struct {
@@ -225,6 +227,7 @@ type Score struct {
 	Passed                bool           `json:"passed"`
 	TotalScore            int64          `json:"total_score"`
 	TotalScoreWithoutMods int64          `json:"total_score_without_mods"`
+	ClassicTotalScore     *int64         `json:"classic_total_score,omitempty"`
 	Accuracy              float64        `json:"accuracy"`
 	MaxCombo              int            `json:"max_combo"`
 	Rank                  string         `json:"rank"`

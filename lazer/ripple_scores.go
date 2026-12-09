@@ -3,6 +3,7 @@ package lazer
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 )
 
@@ -78,6 +79,9 @@ func (s *RippleRepository) Leaderboard(ctx context.Context, beatmap Beatmap, que
 	}
 	where, args := legacyBoardWhere(beatmap, query)
 	from := " FROM " + legacyBoardTables + " WHERE " + where
+	if len(query.localScores) > 0 {
+		return s.mixedLeaderboard(ctx, beatmap, query, from, args)
+	}
 	result := Leaderboard{Scores: []Score{}}
 	if err := s.DB.GetContext(ctx, &result.ScoreCount, "SELECT COUNT(*)"+from, args...); err != nil {
 		return result, err
@@ -112,6 +116,64 @@ func (s *RippleRepository) Leaderboard(ctx context.Context, beatmap Beatmap, que
 			}
 			result.UserScore = &ScoreWithPosition{Position: higher + 1, Score: row.score(beatmap)}
 		}
+	}
+	return result, nil
+}
+
+// Merge both sources before pagination so each player has one best and their
+// position accounts for every score in the requested scope.
+func (s *RippleRepository) mixedLeaderboard(ctx context.Context, beatmap Beatmap, query LeaderboardQuery, from string, args []any) (Leaderboard, error) {
+	rows, err := s.DB.QueryxContext(ctx, "SELECT "+legacyScoreColumns+from+" ORDER BY s.score DESC,s.id ASC", args...)
+	if err != nil {
+		return Leaderboard{}, err
+	}
+	defer rows.Close()
+
+	local := append([]Score(nil), query.localScores...)
+	sort.Slice(local, func(i, j int) bool {
+		return aheadOnLeaderboard(*local[i].ClassicTotalScore, local[i].ID, *local[j].ClassicTotalScore, local[j].ID)
+	})
+	result := Leaderboard{Scores: []Score{}}
+	seen := map[int64]bool{}
+	add := func(userID int64, card func() Score) {
+		if seen[userID] {
+			return
+		}
+		seen[userID] = true
+		result.ScoreCount++
+		position := result.ScoreCount
+		inPage := position > int64(query.Offset) && position <= int64(query.Offset+query.Limit)
+		if inPage || userID == query.UserID {
+			score := card()
+			if inPage {
+				result.Scores = append(result.Scores, score)
+			}
+			if userID == query.UserID {
+				result.UserScore = &ScoreWithPosition{Position: position, Score: score}
+			}
+		}
+	}
+	nextLocal := 0
+	addLocal := func() {
+		score := local[nextLocal]
+		add(score.UserID, func() Score { return score })
+		nextLocal++
+	}
+	for rows.Next() {
+		var row legacyScoreRow
+		if err := rows.StructScan(&row); err != nil {
+			return Leaderboard{}, err
+		}
+		for nextLocal < len(local) && aheadOnLeaderboard(*local[nextLocal].ClassicTotalScore, local[nextLocal].ID, row.Total, row.ID) {
+			addLocal()
+		}
+		add(row.UserID, func() Score { return row.score(beatmap) })
+	}
+	if err := rows.Err(); err != nil {
+		return Leaderboard{}, err
+	}
+	for nextLocal < len(local) {
+		addLocal()
 	}
 	return result, nil
 }
