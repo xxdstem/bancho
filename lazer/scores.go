@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -74,18 +73,9 @@ func (s *Server) solo(w http.ResponseWriter, r *http.Request, beatmapID int64, p
 		return
 	}
 	digest := tokenHash(string(encoded))
+	ticket, _ := s.state.ticket(id)
 	// PUT retries with the identical payload return the original result after a lost response.
-	ticket, previous, previousDigest := s.state.submission(id)
-	if previous.ID != 0 {
-		if previous.UserID != owner || previous.BeatmapID != beatmapID {
-			apiError(w, 404, "Unknown score token.")
-			return
-		}
-		if previousDigest != digest {
-			apiError(w, 409, "Score token has already been used.")
-			return
-		}
-		s.writeScore(w, r, previous)
+	if s.writeExistingSubmission(w, r, id, owner, beatmapID, digest) {
 		return
 	}
 	if ticket.ID == 0 || ticket.UserID != owner || ticket.BeatmapID != beatmapID {
@@ -138,19 +128,14 @@ func (s *Server) solo(w http.ResponseWriter, r *http.Request, beatmapID int64, p
 	if legacyMask != nil {
 		modMask = *legacyMask
 	}
-	if err := s.state.submit(ticket, score, modMask, digest, now); err != nil {
-		if errors.Is(err, errConflict) {
-			_, previous, previousDigest := s.state.submission(id)
-			if previous.ID != 0 && previousDigest == digest {
-				s.writeScore(w, r, previous)
-				return
-			}
+	if err := s.state.submit(r.Context(), ticket, score, modMask, digest, now); err != nil {
+		if errors.Is(err, errConflict) && s.writeExistingSubmission(w, r, id, owner, beatmapID, digest) {
+			return
 		}
 		s.respondError(w, err)
 		return
 	}
-	s.realtime.scoreProcessed(owner, id)
-	s.writeScore(w, r, score)
+	s.writeSubmission(w, r, score)
 }
 
 func validateScore(score Score) error {
@@ -192,7 +177,24 @@ func validateScore(score Score) error {
 	return nil
 }
 
-func (s *Server) writeScore(w http.ResponseWriter, r *http.Request, score Score) {
+func (s *Server) writeExistingSubmission(w http.ResponseWriter, r *http.Request, id, owner, beatmapID int64, digest string) bool {
+	previous, previousDigest, err := s.state.score(r.Context(), id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return false
+	case err != nil:
+		s.respondError(w, err)
+	case previous.UserID != owner || previous.BeatmapID != beatmapID:
+		apiError(w, 404, "Unknown score token.")
+	case previousDigest != digest:
+		apiError(w, 409, "Score token has already been used.")
+	default:
+		s.writeSubmission(w, r, previous.Score)
+	}
+	return true
+}
+
+func (s *Server) writeSubmission(w http.ResponseWriter, r *http.Request, score Score) {
 	u, err := s.user(r.Context(), score.UserID, score.RulesetID)
 	if err != nil {
 		s.respondError(w, err)
@@ -200,6 +202,7 @@ func (s *Server) writeScore(w http.ResponseWriter, r *http.Request, score Score)
 	}
 	score.User = &u
 	writeJSON(w, 200, score)
+	s.realtime.scoreProcessed(score.UserID, score.ID)
 }
 
 func scorePagination(r *http.Request) (int, int, bool) {
@@ -281,16 +284,14 @@ func (s *Server) userScores(w http.ResponseWriter, r *http.Request, userID int64
 		return
 	}
 	scores := []Score{}
-	// Local results are available in recent. Profile statistics come from Ripple.
+	// Lazer results are available in recent. Profile statistics come from Ripple.
 	if kind == "recent" {
-		for _, score := range s.state.scores() {
-			if score.UserID == userID && score.RulesetID == mode && (score.Passed || r.URL.Query().Get("include_fails") == "1") {
-				scores = append(scores, score)
-			}
+		scores, err = s.state.recentScores(r.Context(), userID, mode, r.URL.Query().Get("include_fails") == "1", limit, offset)
+		if err != nil {
+			s.respondError(w, err)
+			return
 		}
 	}
-	sort.Slice(scores, func(i, j int) bool { return scores[i].ID > scores[j].ID })
-	scores = pageScores(scores, limit, offset)
 	if err := s.hydrateScores(r, scores); err != nil {
 		s.respondError(w, err)
 		return
@@ -406,7 +407,10 @@ func (s *Server) beatmapScores(w http.ResponseWriter, r *http.Request, beatmapID
 }
 
 func (s *Server) localLeaderboardScores(r *http.Request, beatmap Beatmap, query LeaderboardQuery) ([]Score, error) {
-	best := s.state.classicBests(beatmap, query.Mode, query.Mods)
+	best, err := s.state.classicBests(r.Context(), beatmap, query.Mode, query.Mods)
+	if err != nil {
+		return nil, err
+	}
 	if query.Scope == "friend" || query.Scope == "friends" {
 		friends := make(map[int64]bool, len(query.Friends))
 		for _, id := range query.Friends {
@@ -451,14 +455,14 @@ func (s *Server) scoreDetail(w http.ResponseWriter, r *http.Request, parts []str
 		apiError(w, 404, "Score not found.")
 		return
 	}
-	score, ok := s.state.score(id)
-	if !ok {
-		var err error
+	entry, _, err := s.state.score(r.Context(), id)
+	score := entry.Score
+	if errors.Is(err, ErrNotFound) {
 		score, err = s.repo.LegacyScore(r.Context(), id)
-		if err != nil {
-			s.respondError(w, err)
-			return
-		}
+	}
+	if err != nil {
+		s.respondError(w, err)
+		return
 	}
 	scores := []Score{score}
 	if err := s.hydrateScores(r, scores); err != nil {

@@ -72,6 +72,8 @@ func (s *testRepository) User(ctx context.Context, id int64, mode int) (User, er
 	return User{ID: id, Username: a.Username, IsActive: a.Privileges&3 == 3, CountryCode: "RU", Playmode: modeNames[mode],
 		Statistics: Statistics{Accuracy: 98.5, PP: 1234, PlayCount: 10}, StatisticsRulesets: map[string]Statistics{}, Groups: []any{}, Badges: []any{}, PreviousUsernames: []string{}, ProfileOrder: []string{}}, nil
 }
+
+func (s *testRepository) AddUserRanks(context.Context, *User, int) error { return nil }
 func (s *testRepository) Beatmap(_ context.Context, lookup BeatmapLookup) (Beatmap, error) {
 	id := lookup.ID
 	if id == 0 && lookup.Checksum == strings.Repeat("a", 32) {
@@ -312,18 +314,18 @@ func TestScoreOwnershipValidationIdempotenceAndDurability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reopened.score(id); !ok {
+	if _, _, err := reopened.score(context.Background(), id); err != nil {
 		t.Fatal("score lost on restart")
 	}
 	beatmap, err := s.Repo.Beatmap(context.Background(), BeatmapLookup{ID: 11})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if best := reopened.classicBests(beatmap, 0, nil)[1]; best.ID != id {
+	if best, err := reopened.classicBests(context.Background(), beatmap, 0, nil); err != nil || best[1].ID != id {
 		t.Fatal("Classic leaderboard score lost on restart")
 	}
 	beatmap.Checksum = strings.Repeat("b", 32)
-	if len(reopened.classicBests(beatmap, 0, nil)) != 0 {
+	if best, err := reopened.classicBests(context.Background(), beatmap, 0, nil); err != nil || len(best) != 0 {
 		t.Fatal("Classic score appeared on a different revision of the beatmap")
 	}
 	status, body = request(t, s.HTTP, "GET", "/api/v2/users/1/scores/recent?mode=osu", owner.AccessToken, "", nil)
@@ -416,7 +418,7 @@ func TestSoloSubmissionRequiresClassic(t *testing.T) {
 			t.Fatalf("client-supplied %s returned %d: %s", field, status, response)
 		}
 	}
-	if _, ok := s.API.state.score(id); ok {
+	if _, _, err := s.API.state.score(context.Background(), id); err == nil {
 		t.Fatal("a rejected submission was saved")
 	}
 	status, body := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(classic))
@@ -463,11 +465,11 @@ func TestPreviousScoreSnapshotRemainsReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	score, ok := state.score(1_000_000_000_001)
-	if !ok || score.BeatmapID != 11 || score.TotalScore != 987654 {
+	score, _, err := state.score(context.Background(), 1_000_000_000_001)
+	if err != nil || score.BeatmapID != 11 || score.TotalScore != 987654 {
 		t.Fatal("existing local result changed after loading the snapshot")
 	}
-	if len(state.classicBests(Beatmap{ID: 11, Checksum: strings.Repeat("a", 32)}, 0, nil)) != 0 {
+	if best, err := state.classicBests(context.Background(), Beatmap{ID: 11, Checksum: strings.Repeat("a", 32)}, 0, nil); err != nil || len(best) != 0 {
 		t.Fatal("an earlier result was promoted to the Classic leaderboard")
 	}
 }

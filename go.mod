@@ -7,6 +7,7 @@ require (
 	github.com/bnch/uleb128 v0.0.0-20160221084957-fac1fe18ad59
 	github.com/fatih/color v1.13.0
 	github.com/go-sql-driver/mysql v1.6.0
+	github.com/gomodule/redigo v1.9.3
 	github.com/gorilla/websocket v1.5.3
 	github.com/jmoiron/sqlx v1.3.5
 	github.com/vmihailenco/msgpack/v5 v5.4.1

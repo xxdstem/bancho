@@ -60,6 +60,13 @@ func (s *developmentRepository) User(ctx context.Context, id int64, mode int) (U
 		StatisticsRulesets: stats, Groups: []any{}, Badges: []any{}, PreviousUsernames: []string{}, ProfileOrder: []string{}}, nil
 }
 
+func (s *developmentRepository) AddUserRanks(ctx context.Context, user *User, mode int) error {
+	if user.ID == TestUserID || s.base == nil {
+		return nil
+	}
+	return s.base.AddUserRanks(ctx, user, mode)
+}
+
 func (s *developmentRepository) Friends(ctx context.Context, id int64) ([]Relation, error) {
 	if id == TestUserID || s.base == nil {
 		return []Relation{}, nil

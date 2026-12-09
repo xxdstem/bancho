@@ -174,11 +174,12 @@ type Channel struct {
 	Writable           bool    `json:"-" db:"public_write"`
 }
 
-// Repository only exposes reads of the stable database. Lazer writes use State.
+// Repository exposes reads of the stable database. Lazer writes use State.
 type Repository interface {
 	AccountByName(context.Context, string) (Account, error)
 	AccountByID(context.Context, int64) (Account, error)
 	User(context.Context, int64, int) (User, error)
+	AddUserRanks(context.Context, *User, int) error
 	Beatmap(context.Context, BeatmapLookup) (Beatmap, error)
 	Beatmapset(context.Context, int64) (Beatmapset, error)
 	Search(context.Context, Search) (SearchResult, error)

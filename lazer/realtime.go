@@ -51,16 +51,17 @@ type playSession struct {
 	CatchupUnavailable bool
 }
 type realtimeService struct {
-	server       *Server
-	mu           sync.Mutex
-	negotiations map[string]negotiation
-	peers        map[*hubPeer]bool
-	presences    map[int64]presence
-	plays        map[int64]*playSession
+	server             *Server
+	mu                 sync.Mutex
+	negotiations       map[string]negotiation
+	peers              map[*hubPeer]bool
+	presences          map[int64]presence
+	plays              map[int64]*playSession
+	scoreNotifications map[int64]*time.Timer
 }
 
 func newRealtimeService(server *Server) *realtimeService {
-	return &realtimeService{server: server, negotiations: map[string]negotiation{}, peers: map[*hubPeer]bool{}, presences: map[int64]presence{}, plays: map[int64]*playSession{}}
+	return &realtimeService{server: server, negotiations: map[string]negotiation{}, peers: map[*hubPeer]bool{}, presences: map[int64]presence{}, plays: map[int64]*playSession{}, scoreNotifications: map[int64]*time.Timer{}}
 }
 
 func (h *realtimeService) serve(w http.ResponseWriter, r *http.Request) {
@@ -609,6 +610,11 @@ func (p *hubPeer) spectator(ctx context.Context, target string, args []any) (any
 				}
 			}
 			delete(h.plays, p.userID)
+			if timer := h.scoreNotifications[play.Token]; timer != nil && timer.Stop() {
+				// The client ends play after receiving its score ID and schedules
+				// the statistics subscription on the game thread.
+				timer.Reset(300 * time.Millisecond)
+			}
 		}
 		return nil, nil
 	default:
@@ -659,15 +665,37 @@ func (h *realtimeService) isOnline(id int64) bool {
 func (h *realtimeService) scoreProcessed(userID, scoreID int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for peer := range h.peers {
-		if peer.hub == "spectator" && (peer.userID == userID || peer.watching[userID]) {
-			peer.invoke("UserScoreProcessed", userID, scoreID)
-		}
+	if h.scoreNotifications == nil || h.scoreNotifications[scoreID] != nil {
+		return
 	}
+	// An active play can acknowledge the HTTP result via EndPlaySession. Keep
+	// a timeout for reconnects and clients that finish spectating first.
+	delay := time.Second
+	if play := h.plays[userID]; play != nil && play.Token == scoreID {
+		delay = 3 * time.Second
+	}
+	h.scoreNotifications[scoreID] = time.AfterFunc(delay, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.scoreNotifications == nil {
+			return
+		}
+		delete(h.scoreNotifications, scoreID)
+		for peer := range h.peers {
+			if peer.hub == "spectator" && (peer.userID == userID || peer.watching[userID]) {
+				peer.invoke("UserScoreProcessed", userID, scoreID)
+			}
+		}
+		h.server.logger.Printf("lazer.score_processed user_id=%d score_id=%d", userID, scoreID)
+	})
 }
 func (h *realtimeService) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for _, timer := range h.scoreNotifications {
+		timer.Stop()
+	}
+	h.scoreNotifications = nil
 	for peer := range h.peers {
 		peer.conn.Close()
 	}

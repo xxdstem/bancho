@@ -132,6 +132,10 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, parts []string) {
 		apiError(w, 404, "User not found.")
 		return
 	}
+	if err := s.repo.AddUserRanks(r.Context(), &u, mode); err != nil {
+		s.respondError(w, err)
+		return
+	}
 	writeJSON(w, 200, u)
 }
 

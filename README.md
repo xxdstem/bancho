@@ -13,7 +13,7 @@ go build -o bancho.exe .
 
 Шаблон настроек — [config.example.json](config.example.json). DSN и OAuth-секрет можно передать через `BANCHO_DSN` и `BANCHO_LAZER_CLIENT_SECRET`. Локальный `config.json`, данные и credentials не входят в Git.
 
-Логи запросов и авторизации дописываются в `data/bancho.log`. Для входа `test` / `test` без БД включите `lazer.test_auth_enabled`; в шаблоне этот флаг выключен. В текущем локальном конфиге тестовый вход включён, HTTPS настроен на порт 443.
+Логи запросов и авторизации дописываются в `data/bancho.log`. Подготовленный `config.local.json` использует аккаунты Ripple и HTTPS на порту 443. Для тестового входа `test` / `test` без БД предусмотрен флаг `lazer.test_auth_enabled`.
 
 ```powershell
 go test ./...

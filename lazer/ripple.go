@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"bancho/common"
+	"github.com/gomodule/redigo/redis"
 	"github.com/jmoiron/sqlx"
 )
 
 type RippleRepository struct {
 	DB           *sqlx.DB
 	AssetBaseURL string
+	rankRedis    *redis.Pool
 }
 
 const accountColumns = "id, username, password_md5, privileges, silence_end, register_datetime, latest_activity"
