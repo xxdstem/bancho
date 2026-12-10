@@ -269,7 +269,12 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, id int64) {
 	io.Copy(w, response.Body)
 }
 
-func serveAvatar(w http.ResponseWriter, r *http.Request) {
+func serveAvatar(w http.ResponseWriter, r *http.Request, cacheControl string) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", cacheControl)
+	if r.Method == http.MethodHead {
+		return
+	}
 	avatar := image.NewRGBA(image.Rect(0, 0, 64, 64))
 	for y := 0; y < 64; y++ {
 		for x := 0; x < 64; x++ {
@@ -279,7 +284,5 @@ func serveAvatar(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
 	png.Encode(w, avatar)
 }

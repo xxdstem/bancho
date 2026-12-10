@@ -11,7 +11,7 @@
 | Вход | OAuth password grant, обычный пароль существующего stable-аккаунта; `bcrypt(MD5(password))`, в том числе `$2y$` |
 | Сессии | Непрозрачные случайные access/refresh-токены, час действия access, 30 дней refresh, ротация и отзыв |
 | Пользователи | Существующие ID и имена, профили, статистика osu/taiko/fruits/mania из `users_stats` |
-| Аватарки | `https://a.ppy.sh/{USERID}` в профилях, чате и лидербордах; адрес `a.ppy.sh` направлен на `95.216.193.66` через hosts |
+| Аватарки | Bancho отдаёт аватарки Gatari через `/avatars/{USERID}` в профилях, чате и лидербордах |
 | Карты | Существующие ID, beatmapset ID и MD5; поиск, наборы и отдельные сложности |
 | Загрузка карт | Локальные `<beatmapset_id>.osz` или настроенный HTTP(S)-источник архивов |
 | Сольные результаты | Сабмит с модом Classic (`CL`), привязка play token к аккаунту, карте и режиму, история recent и просмотр результата |
@@ -147,16 +147,9 @@ Get-Content .\data\bancho.log -Tail 60 -Wait
 ```text
 127.0.0.1 osu.ppy.sh
 127.0.0.1 spectator.osu.ppy.sh
-95.216.193.66 a.ppy.sh
 ```
 
-Аватарки клиент загружает напрямую с `https://a.ppy.sh/{USERID}`. Это имя проходит проверку доверенных доменов lazer. На `95.216.193.66` используется предоставленный `ce.crt`, уже установленный в доверенные хранилища Windows. Настройку hosts можно повторить из PowerShell с правами администратора:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Set-LazerAvatarHost.ps1
-```
-
-Скрипт меняет только запись `a.ppy.sh`, сохраняет остальные имена и создаёт резервную копию hosts в `data/backups`.
+Клиент загружает аватарки и обложки Gatari с `https://osu.ppy.sh/avatars/` и `https://osu.ppy.sh/profile-covers/`. Bancho получает изображения с Gatari по HTTPS. Для этих маршрутов достаточно записи `osu.ppy.sh` в hosts.
 
 Для этого варианта дополнительно нужны:
 

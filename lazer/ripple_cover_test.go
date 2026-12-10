@@ -1,6 +1,9 @@
 package lazer
 
-import "testing"
+import (
+	"net/url"
+	"testing"
+)
 
 func TestRippleCoverURL(t *testing.T) {
 	for _, test := range []struct {
@@ -20,5 +23,30 @@ func TestRippleCoverURL(t *testing.T) {
 				t.Fatalf("cover URL = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestProfileCoverURL(t *testing.T) {
+	const origin = "https://osu.ppy.sh"
+	for _, test := range []struct{ source, localPath, upstream string }{
+		{"https://storage.gatari.pw/cover.jpg", "/profile-covers/custom/cover.jpg", "https://storage.gatari.pw/cover.jpg"},
+		{"https://osugatari.ru/static/images/covers/c3.jpg", "/profile-covers/standard/c3.jpg", "https://osugatari.ru/static/images/covers/c3.jpg"},
+		{"https://storage.gatari.pw.example/cover.jpg", "/assets/default-avatar.png", ""},
+	} {
+		local := profileCoverURL(origin, test.source)
+		if local != origin+test.localPath {
+			t.Fatalf("cover URL for %q = %q", test.source, local)
+		}
+		if test.upstream == "" {
+			continue
+		}
+		image, err := url.Parse(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upstream, ok := profileImageUpstream(image.Path, image.RawQuery)
+		if !Handles(image.Path) || !ok || upstream.String() != test.upstream {
+			t.Fatalf("no matching image route for %q", local)
+		}
 	}
 }

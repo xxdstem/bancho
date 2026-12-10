@@ -46,17 +46,7 @@ type Server struct {
 	chat      *chatService
 	realtime  *realtimeService
 	logger    *log.Logger
-	avatars   *avatarService
 	rankRedis *redis.Pool
-	repo     Repository
-	state    *State
-	config   Config
-	clock    func() time.Time
-	limitsMu sync.Mutex
-	limits   map[string]rateWindow
-	chat     *chatService
-	realtime *realtimeService
-	logger   *log.Logger
 }
 type rateWindow struct {
 	Start time.Time
@@ -127,8 +117,12 @@ func NewServer(repo Repository, config Config) (*Server, error) {
 // Handles identifies lazer routes without changing stable's POST / handler.
 func Handles(path string) bool {
 	path = canonicalPath(path)
-	return path == "/oauth/token" || path == "/healthz" || path == "/assets/default-avatar.png" ||
-		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/") || strings.HasPrefix(path, "/avatars/")
+	return path == "/oauth/token" || path == "/healthz" || isProfileImagePath(path) ||
+		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/")
+}
+
+func isProfileImagePath(path string) bool {
+	return path == defaultAvatarPath || strings.HasPrefix(path, avatarPath) || strings.HasPrefix(path, profileCoverPath)
 }
 
 func canonicalPath(path string) string {
@@ -154,16 +148,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	if strings.HasPrefix(r.URL.Path, "/avatars/") {
-		s.serveUserAvatar(w, r)
-		return
-	}
 	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 		writeJSON(w, 200, map[string]string{"status": "up"})
 		return
 	}
-	if r.URL.Path == "/assets/default-avatar.png" && r.Method == http.MethodGet {
-		serveAvatar(w, r)
+	if isProfileImagePath(r.URL.Path) {
+		serveProfileImage(w, r)
 		return
 	}
 	if r.URL.Path == "/oauth/token" {

@@ -132,7 +132,7 @@ func TestLeaderboardReturnsStablePlayersAndPersonalPosition(t *testing.T) {
 	if board.ScoreCount != 2 || len(board.Scores) != 2 || board.Scores[0].User == nil || board.Scores[0].User.Username != "Other Player" || board.UserScore == nil || board.UserScore.Position != 2 || board.UserScore.Score.User.Username != "Test Player" {
 		t.Fatalf("incomplete score cards: %s", body)
 	}
-	if board.Scores[0].User.AvatarURL != "https://a.ppy.sh/2" || board.UserScore.Score.User.AvatarURL != "https://a.ppy.sh/1" {
+	if board.Scores[0].User.AvatarURL != s.API.config.PublicURL+"/avatars/2"+avatarURLVersion || board.UserScore.Score.User.AvatarURL != s.API.config.PublicURL+"/avatars/1"+avatarURLVersion {
 		t.Fatalf("incorrect leaderboard avatars: %s", body)
 	}
 	status, body = request(t, s.HTTP, "GET", "/api/v2/beatmaps/11/scores/users/1?mode=osu", token.AccessToken, "", nil)
