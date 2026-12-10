@@ -10,6 +10,8 @@
   "lazer": {
     "enabled": true,
     "test_auth_enabled": false,
+    "store_scores_in_ripple": false,
+    "ranking_redis_address": "",
     "public_url": "http://localhost:8080",
     "oauth_client_id": "5",
     "oauth_client_secret": "",

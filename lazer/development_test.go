@@ -102,6 +102,7 @@ func (s *brokenDatabase) AccountByID(context.Context, int64) (Account, error) {
 	return Account{}, s.failed()
 }
 func (s *brokenDatabase) User(context.Context, int64, int) (User, error)     { return User{}, s.failed() }
+func (s *brokenDatabase) AddUserRanks(context.Context, *User, int) error     { return s.failed() }
 func (s *brokenDatabase) Friends(context.Context, int64) ([]Relation, error) { return nil, s.failed() }
 func (s *brokenDatabase) Favourites(context.Context, int64) ([]int64, error) { return nil, s.failed() }
 func (s *brokenDatabase) Channels(context.Context) ([]Channel, error)        { return nil, s.failed() }

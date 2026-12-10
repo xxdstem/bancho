@@ -6,17 +6,20 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"bancho/common"
+	"github.com/gomodule/redigo/redis"
 	"github.com/jmoiron/sqlx"
 )
 
 type RippleRepository struct {
 	DB           *sqlx.DB
 	AssetBaseURL string
+	rankRedis    *redis.Pool
 }
 
 const accountColumns = "id, username, password_md5, privileges, silence_end, register_datetime, latest_activity"
@@ -53,6 +56,7 @@ func (s *RippleRepository) User(ctx context.Context, id int64, mode int) (User, 
 	if country := strings.ToUpper(textColumn(row["country"])); len(country) == 2 {
 		u.CountryCode = country
 	}
+	u.CoverURL = rippleCoverURL(textColumn(row["background"]), textColumn(row["cover_small"]))
 	u.Country = map[string]string{"code": u.CountryCode, "name": u.CountryCode}
 	for i, suffix := range rippleModes {
 		level := math.Max(1, numberColumn(row["level_"+suffix]))
@@ -67,6 +71,21 @@ func (s *RippleRepository) User(ctx context.Context, id int64, mode int) (User, 
 	}
 	u.Statistics = u.StatisticsRulesets[modeNames[mode]]
 	return u, nil
+}
+
+func rippleCoverURL(background, thumbnail string) string {
+	origin := url.URL{Scheme: "https", Host: "osugatari.ru"}
+	for _, candidate := range []string{background, thumbnail} {
+		image, err := url.Parse(strings.TrimSpace(candidate))
+		if err != nil || image.Path == "" || image.User != nil {
+			continue
+		}
+		image = origin.ResolveReference(image)
+		if image.Hostname() != "" && (image.Scheme == "https" || image.Scheme == "http") {
+			return image.String()
+		}
+	}
+	return ""
 }
 
 func textColumn(value any) string {

@@ -18,22 +18,36 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gomodule/redigo/redis"
 	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct {
-	Enabled          bool   `json:"enabled"`
-	PublicURL        string `json:"public_url"`
-	ClientID         string `json:"oauth_client_id"`
-	ClientSecret     string `json:"oauth_client_secret"`
-	StateFile        string `json:"state_file"`
-	BeatmapDirectory string `json:"beatmap_directory"`
-	DownloadBaseURL  string `json:"download_base_url"`
-	AssetBaseURL     string `json:"asset_base_url"`
-	TestAuthEnabled  bool   `json:"test_auth_enabled"`
+	Enabled             bool   `json:"enabled"`
+	PublicURL           string `json:"public_url"`
+	ClientID            string `json:"oauth_client_id"`
+	ClientSecret        string `json:"oauth_client_secret"`
+	StateFile           string `json:"state_file"`
+	BeatmapDirectory    string `json:"beatmap_directory"`
+	DownloadBaseURL     string `json:"download_base_url"`
+	AssetBaseURL        string `json:"asset_base_url"`
+	TestAuthEnabled     bool   `json:"test_auth_enabled"`
+	StoreScoresInRipple bool   `json:"store_scores_in_ripple"`
+	RankingRedisAddress string `json:"ranking_redis_address"`
 }
 
 type Server struct {
+	repo      Repository
+	state     *State
+	config    Config
+	clock     func() time.Time
+	limitsMu  sync.Mutex
+	limits    map[string]rateWindow
+	chat      *chatService
+	realtime  *realtimeService
+	logger    *log.Logger
+	avatars   *avatarService
+	rankRedis *redis.Pool
 	repo     Repository
 	state    *State
 	config   Config
@@ -79,10 +93,29 @@ func NewServer(repo Repository, config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.StoreScoresInRipple {
+		ripple, ok := repo.(*RippleRepository)
+		if !ok || ripple.DB == nil {
+			return nil, errors.New("lazer store_scores_in_ripple requires a Ripple database")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := state.enableRippleScores(ctx, ripple.DB); err != nil {
+			return nil, fmt.Errorf("initialize lazer scores in Ripple: %w", err)
+		}
+	}
+	s := &Server{state: state, config: config, clock: time.Now, limits: make(map[string]rateWindow), logger: log.Default()}
+	if ripple, ok := repo.(*RippleRepository); ok && config.RankingRedisAddress != "" {
+		s.rankRedis = newRankRedisPool(config.RankingRedisAddress)
+		configured := *ripple
+		configured.rankRedis = s.rankRedis
+		repo = &configured
+		s.logger.Printf("lazer: reading Ripple leaderboard positions from Redis at %s", config.RankingRedisAddress)
+	}
 	if config.TestAuthEnabled {
 		repo = withTestAccount(repo)
 	}
-	s := &Server{repo: repo, state: state, config: config, clock: time.Now, limits: make(map[string]rateWindow), logger: log.Default()}
+	s.repo = repo
 	s.chat = newChatService(s)
 	s.realtime = newRealtimeService(s)
 	if config.TestAuthEnabled {
@@ -95,7 +128,7 @@ func NewServer(repo Repository, config Config) (*Server, error) {
 func Handles(path string) bool {
 	path = canonicalPath(path)
 	return path == "/oauth/token" || path == "/healthz" || path == "/assets/default-avatar.png" ||
-		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/")
+		strings.HasPrefix(path, "/api/v2/") || strings.HasPrefix(path, "/signalr/") || strings.HasPrefix(path, "/avatars/")
 }
 
 func canonicalPath(path string) string {
@@ -121,6 +154,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
+	if strings.HasPrefix(r.URL.Path, "/avatars/") {
+		s.serveUserAvatar(w, r)
+		return
+	}
 	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 		writeJSON(w, 200, map[string]string{"status": "up"})
 		return
@@ -486,6 +523,12 @@ func (s *Server) user(ctx context.Context, id int64, mode int) (User, error) {
 	s.decorateUser(&u)
 	return u, nil
 }
-func (s *Server) Close() { s.chat.close(); s.realtime.close() }
+func (s *Server) Close() {
+	s.chat.close()
+	s.realtime.close()
+	if s.rankRedis != nil {
+		s.rankRedis.Close()
+	}
+}
 
 func (s *Server) String() string { return fmt.Sprintf("lazer API at %s", s.config.PublicURL) }

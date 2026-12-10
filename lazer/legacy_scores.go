@@ -168,7 +168,7 @@ func (row legacyScoreRow) score(beatmap Beatmap) Score {
 		}
 	}
 	return Score{ID: row.ID, UserID: row.UserID, BeatmapID: beatmap.ID, RulesetID: row.Mode, Passed: true,
-		TotalScore: row.Total, Accuracy: accuracy, MaxCombo: row.MaxCombo, Rank: rank, EndedAt: time.Unix(row.Time, 0).UTC(),
+		TotalScore: legacyClientTotal(row.Total, row.Mode, maximum), ClassicTotalScore: &total, Accuracy: accuracy, MaxCombo: row.MaxCombo, Rank: rank, EndedAt: time.Unix(row.Time, 0).UTC(),
 		Mods: legacyMods(row.Mods), Statistics: statistics, MaximumStatistics: maximum, Pauses: []int{}, LegacyScoreID: &legacyID, LegacyTotalScore: &total,
 		PP: pp, Ranked: true, Preserve: true, Processed: true, HasReplay: false, Beatmap: &beatmap, User: user}
 }

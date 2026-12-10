@@ -174,11 +174,12 @@ type Channel struct {
 	Writable           bool    `json:"-" db:"public_write"`
 }
 
-// Repository only exposes reads of the stable database. Lazer writes use State.
+// Repository exposes reads of the stable database. Lazer writes use State.
 type Repository interface {
 	AccountByName(context.Context, string) (Account, error)
 	AccountByID(context.Context, int64) (Account, error)
 	User(context.Context, int64, int) (User, error)
+	AddUserRanks(context.Context, *User, int) error
 	Beatmap(context.Context, BeatmapLookup) (Beatmap, error)
 	Beatmapset(context.Context, int64) (Beatmapset, error)
 	Search(context.Context, Search) (SearchResult, error)
@@ -198,6 +199,8 @@ type LeaderboardQuery struct {
 	Mods    *uint32
 	Limit   int
 	Offset  int
+
+	localScores []Score
 }
 
 type ScoreWithPosition struct {
@@ -225,6 +228,7 @@ type Score struct {
 	Passed                bool           `json:"passed"`
 	TotalScore            int64          `json:"total_score"`
 	TotalScoreWithoutMods int64          `json:"total_score_without_mods"`
+	ClassicTotalScore     *int64         `json:"classic_total_score,omitempty"`
 	Accuracy              float64        `json:"accuracy"`
 	MaxCombo              int            `json:"max_combo"`
 	Rank                  string         `json:"rank"`

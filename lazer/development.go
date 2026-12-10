@@ -60,6 +60,13 @@ func (s *developmentRepository) User(ctx context.Context, id int64, mode int) (U
 		StatisticsRulesets: stats, Groups: []any{}, Badges: []any{}, PreviousUsernames: []string{}, ProfileOrder: []string{}}, nil
 }
 
+func (s *developmentRepository) AddUserRanks(ctx context.Context, user *User, mode int) error {
+	if user.ID == TestUserID || s.base == nil {
+		return nil
+	}
+	return s.base.AddUserRanks(ctx, user, mode)
+}
+
 func (s *developmentRepository) Friends(ctx context.Context, id int64) ([]Relation, error) {
 	if id == TestUserID || s.base == nil {
 		return []Relation{}, nil
@@ -109,7 +116,7 @@ func (s *developmentRepository) Leaderboard(ctx context.Context, beatmap Beatmap
 	if s.base == nil {
 		return Leaderboard{Scores: []Score{}}, nil
 	}
-	if query.UserID == TestUserID {
+	if query.UserID == TestUserID && len(query.localScores) == 0 {
 		query.UserID = 0
 	}
 	return s.base.Leaderboard(ctx, beatmap, query)

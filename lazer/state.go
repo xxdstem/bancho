@@ -1,6 +1,7 @@
 package lazer
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -17,6 +20,8 @@ import (
 
 var errInvalidToken = errors.New("invalid or expired token")
 var errConflict = errors.New("score ticket already used or expired")
+
+const lazerIDBase int64 = 1_000_000_000_000
 
 type Session struct {
 	UserID         int64     `json:"user_id"`
@@ -38,31 +43,38 @@ type Ticket struct {
 type UserOptions struct {
 	PMFriendsOnly bool `json:"pm_friends_only"`
 }
+type storedScore struct {
+	Score
+	Checksum string `json:"beatmap_checksum,omitempty"`
+	ModMask  uint32 `json:"legacy_mods,omitempty"`
+}
+
 type stateData struct {
 	Version           int                          `json:"version"`
 	NextID            int64                        `json:"next_id"`
 	Sessions          map[string]Session           `json:"sessions"`
 	Tickets           map[string]Ticket            `json:"tickets"`
-	Scores            map[string]Score             `json:"scores"`
+	Scores            map[string]storedScore       `json:"scores"`
 	SubmissionDigests map[string]string            `json:"submission_digests"`
 	Options           map[string]UserOptions       `json:"options"`
 	Relations         map[string]map[string]string `json:"relations"`
 	Favourites        map[string]map[string]bool   `json:"favourites"`
 }
 
-// State owns lazer data in an atomic local snapshot. It never writes to MySQL.
+// State owns the local snapshot and uses Ripple for Classic scores when enabled.
 type State struct {
-	mu   sync.RWMutex
-	path string
-	data stateData
+	mu      sync.RWMutex
+	path    string
+	data    stateData
+	scoreDB *rippleScoreStore
 }
 
 func OpenState(path string) (*State, error) {
 	if path == "" {
 		return nil, errors.New("lazer state_file is required")
 	}
-	s := &State{path: path, data: stateData{Version: 1, NextID: 1_000_000_000_000,
-		Sessions: map[string]Session{}, Tickets: map[string]Ticket{}, Scores: map[string]Score{}, SubmissionDigests: map[string]string{},
+	s := &State{path: path, data: stateData{Version: 1, NextID: lazerIDBase,
+		Sessions: map[string]Session{}, Tickets: map[string]Ticket{}, Scores: map[string]storedScore{}, SubmissionDigests: map[string]string{},
 		Options: map[string]UserOptions{}, Relations: map[string]map[string]string{}, Favourites: map[string]map[string]bool{}}}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -72,7 +84,7 @@ func OpenState(path string) (*State, error) {
 		if err := json.Unmarshal(data, &s.data); err != nil {
 			return nil, fmt.Errorf("read lazer state: %w", err)
 		}
-		if s.data.Version != 1 || s.data.NextID < 1_000_000_000_000 || s.data.Sessions == nil || s.data.Tickets == nil || s.data.Scores == nil || s.data.SubmissionDigests == nil || s.data.Options == nil || s.data.Relations == nil || s.data.Favourites == nil {
+		if s.data.Version != 1 || s.data.NextID < lazerIDBase || s.data.Sessions == nil || s.data.Tickets == nil || s.data.Scores == nil || s.data.SubmissionDigests == nil || s.data.Options == nil || s.data.Relations == nil || s.data.Favourites == nil {
 			return nil, errors.New("invalid lazer state format")
 		}
 	}
@@ -248,43 +260,103 @@ func (s *State) ticket(id int64) (Ticket, bool) {
 	return ticket, ok
 }
 
-func (s *State) submit(ticket Ticket, score Score, digest string, now time.Time) error {
+func (s *State) submit(ctx context.Context, ticket Ticket, score Score, modMask uint32, digest string, now time.Time) error {
+	key := idKey(ticket.ID)
+	entry := storedScore{Score: score, Checksum: ticket.Checksum, ModMask: modMask}
+	if s.scoreDB != nil && ticket.UserID != TestUserID {
+		current, ok := s.ticket(ticket.ID)
+		if !ok || current != ticket || !now.Before(current.ExpiresAt) {
+			return errConflict
+		}
+		if err := insertRippleScore(ctx, s.scoreDB.db, entry, digest); err != nil {
+			return err
+		}
+		// The committed row consumes the token. If snapshot cleanup fails, the
+		// DB row still handles retries and the local ticket expires as usual.
+		if err := s.update(func(data *stateData) error {
+			delete(data.Tickets, key)
+			return nil
+		}); err != nil {
+			log.Printf("lazer: remove committed score ticket %d: %v", ticket.ID, err)
+		}
+		return nil
+	}
 	return s.update(func(data *stateData) error {
-		current, ok := data.Tickets[idKey(ticket.ID)]
+		current, ok := data.Tickets[key]
 		if !ok || current != ticket || !now.Before(current.ExpiresAt) {
 			return errConflict
 		}
 		if len(data.Scores) >= 100000 {
 			return errors.New("local score storage is full")
 		}
-		delete(data.Tickets, idKey(ticket.ID))
-		data.Scores[idKey(ticket.ID)] = score
-		data.SubmissionDigests[idKey(ticket.ID)] = digest
+		delete(data.Tickets, key)
+		data.Scores[key] = entry
+		data.SubmissionDigests[key] = digest
 		return nil
 	})
 }
 
-func (s *State) submissionDigest(id int64) string {
+func (s *State) score(ctx context.Context, id int64) (storedScore, string, error) {
+	key := idKey(id)
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.data.SubmissionDigests[idKey(id)]
-}
-
-func (s *State) score(id int64) (Score, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	score, ok := s.data.Scores[idKey(id)]
-	return score, ok
-}
-
-func (s *State) scores() []Score {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	scores := make([]Score, 0, len(s.data.Scores))
-	for _, score := range s.data.Scores {
-		scores = append(scores, score)
+	score, ok := s.data.Scores[key]
+	digest := s.data.SubmissionDigests[key]
+	s.mu.RUnlock()
+	if ok {
+		return score, digest, nil
 	}
-	return scores
+	if s.scoreDB != nil && id > lazerIDBase {
+		return loadRippleScore(ctx, s.scoreDB.db, id)
+	}
+	return storedScore{}, "", ErrNotFound
+}
+
+func (s *State) recentScores(ctx context.Context, userID int64, mode int, includeFails bool, limit, offset int) ([]Score, error) {
+	scores := []Score{}
+	s.mu.RLock()
+	for _, score := range s.data.Scores {
+		if score.UserID == userID && score.RulesetID == mode && (score.Passed || includeFails) {
+			scores = append(scores, score.Score)
+		}
+	}
+	s.mu.RUnlock()
+	if s.scoreDB != nil && userID != TestUserID {
+		if len(scores) == 0 {
+			return s.scoreDB.recent(ctx, userID, mode, includeFails, limit, offset)
+		}
+		persisted, err := s.scoreDB.recent(ctx, userID, mode, includeFails, limit+offset, 0)
+		if err != nil {
+			return nil, err
+		}
+		scores = append(scores, persisted...)
+	}
+	sort.Slice(scores, func(i, j int) bool { return scores[i].ID > scores[j].ID })
+	return pageScores(scores, limit, offset), nil
+}
+
+func (s *State) classicBests(ctx context.Context, beatmap Beatmap, mode int, mods *uint32) (map[int64]Score, error) {
+	best := map[int64]Score{}
+	if s.scoreDB != nil {
+		var err error
+		best, err = s.scoreDB.classicBests(ctx, beatmap, mode, mods)
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, entry := range s.data.Scores {
+		if !entry.Ranked || !entry.Passed || entry.ClassicTotalScore == nil || entry.Checksum == "" ||
+			entry.BeatmapID != beatmap.ID || entry.Checksum != beatmap.Checksum || entry.RulesetID != mode ||
+			(mods != nil && entry.ModMask != *mods) {
+			continue
+		}
+		previous, exists := best[entry.UserID]
+		if !exists || aheadOnLeaderboard(*entry.ClassicTotalScore, entry.ID, *previous.ClassicTotalScore, previous.ID) {
+			best[entry.UserID] = entry.Score
+		}
+	}
+	return best, nil
 }
 
 func (s *State) options(id int64) UserOptions {

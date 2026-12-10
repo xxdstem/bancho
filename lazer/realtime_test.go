@@ -193,18 +193,19 @@ func TestSignalRSpectatorV2RelaysIntegerKeyedStatistics(t *testing.T) {
 	if intValue(frames[0]) != 1 || len(frames[1].([]any)) != 2 {
 		t.Fatal("frame bundle changed")
 	}
+	// Like lazer, acknowledge the score ID before ending the play session.
+	status, body := request(t, s.HTTP, "PUT", fmt.Sprintf("/api/v2/beatmaps/11/solo/scores/%d", ticket), owner.AccessToken, "application/json", strings.NewReader(scoreBody(0)))
+	if status != 200 {
+		t.Fatalf("submit %d: %s", status, body)
+	}
 	hubCall(t, publisher, "finish", "EndPlaySessionV2", ticket, 3)
 	expectCompletion(t, publisher, "finish")
 	finished := expectInvocation(t, subscriber, "UserFinishedPlaying")
 	if intValue(finished[1].([]any)[3]) != 3 {
 		t.Fatal("V2 final state not mapped to spectator state")
 	}
-	status, body := request(t, s.HTTP, "PUT", fmt.Sprintf("/api/v2/beatmaps/11/solo/scores/%d", ticket), owner.AccessToken, "application/json", strings.NewReader(scoreBody(0)))
-	if status != 200 {
-		t.Fatalf("submit %d: %s", status, body)
-	}
 	processed := expectInvocation(t, publisher, "UserScoreProcessed")
-	if intValue(processed[1]) != ticket {
+	if intValue(processed[0]) != 1 || intValue(processed[1]) != ticket {
 		t.Fatal("score processed notification used different ID")
 	}
 }

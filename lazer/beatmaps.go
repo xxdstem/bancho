@@ -90,7 +90,7 @@ func (s *Server) beatmaps(w http.ResponseWriter, r *http.Request, parts []string
 		s.solo(w, r, id, parts)
 		return
 	}
-	if parts[0] == "beatmaps" && len(parts) >= 3 && parts[2] == "scores" {
+	if parts[0] == "beatmaps" && len(parts) >= 3 && (parts[2] == "scores" || parts[2] == "solo-scores") {
 		s.beatmapScores(w, r, id, parts)
 		return
 	}

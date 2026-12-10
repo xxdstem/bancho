@@ -72,6 +72,8 @@ func (s *testRepository) User(ctx context.Context, id int64, mode int) (User, er
 	return User{ID: id, Username: a.Username, IsActive: a.Privileges&3 == 3, CountryCode: "RU", Playmode: modeNames[mode],
 		Statistics: Statistics{Accuracy: 98.5, PP: 1234, PlayCount: 10}, StatisticsRulesets: map[string]Statistics{}, Groups: []any{}, Badges: []any{}, PreviousUsernames: []string{}, ProfileOrder: []string{}}, nil
 }
+
+func (s *testRepository) AddUserRanks(context.Context, *User, int) error { return nil }
 func (s *testRepository) Beatmap(_ context.Context, lookup BeatmapLookup) (Beatmap, error) {
 	id := lookup.ID
 	if id == 0 && lookup.Checksum == strings.Repeat("a", 32) {
@@ -271,7 +273,7 @@ func createPlay(t *testing.T, s *testServer, token string, beatmap, mode int) in
 	return result.ID
 }
 func scoreBody(mode int) string {
-	return fmt.Sprintf(`{"ruleset_id":%d,"passed":true,"total_score":987654,"accuracy":0.98,"max_combo":123,"rank":"S","statistics":{"great":123,"miss":1},"maximum_statistics":{"great":124},"mods":[],"pp":99999,"ranked":true,"has_replay":true}`, mode)
+	return fmt.Sprintf(`{"ruleset_id":%d,"passed":true,"total_score":987654,"accuracy":0.98,"max_combo":123,"rank":"S","statistics":{"great":123,"miss":1},"maximum_statistics":{"great":124},"mods":[{"acronym":"CL"}],"pp":99999,"ranked":true,"has_replay":true}`, mode)
 }
 
 func TestScoreOwnershipValidationIdempotenceAndDurability(t *testing.T) {
@@ -294,8 +296,11 @@ func TestScoreOwnershipValidationIdempotenceAndDurability(t *testing.T) {
 	}
 	var score Score
 	json.Unmarshal(body, &score)
-	if score.UserID != 1 || score.BeatmapID != 11 || score.ID != id || score.PP != nil || score.Ranked || score.HasReplay || !score.Processed {
+	if score.UserID != 1 || score.BeatmapID != 11 || score.ID != id || score.PP != nil || !score.Ranked || score.HasReplay || !score.Processed {
 		t.Fatalf("server trusted client-owned response fields: %+v", score)
+	}
+	if score.ClassicTotalScore == nil || *score.ClassicTotalScore != 593379 || score.TotalScore != 987654 || score.LegacyScoreID != nil {
+		t.Fatalf("incorrect Classic score response: %s", body)
 	}
 	status, retry := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(scoreBody(0)))
 	if status != 200 || !bytes.Equal(body, retry) {
@@ -309,16 +314,31 @@ func TestScoreOwnershipValidationIdempotenceAndDurability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reopened.score(id); !ok {
+	if _, _, err := reopened.score(context.Background(), id); err != nil {
 		t.Fatal("score lost on restart")
+	}
+	beatmap, err := s.Repo.Beatmap(context.Background(), BeatmapLookup{ID: 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if best, err := reopened.classicBests(context.Background(), beatmap, 0, nil); err != nil || best[1].ID != id {
+		t.Fatal("Classic leaderboard score lost on restart")
+	}
+	beatmap.Checksum = strings.Repeat("b", 32)
+	if best, err := reopened.classicBests(context.Background(), beatmap, 0, nil); err != nil || len(best) != 0 {
+		t.Fatal("Classic score appeared on a different revision of the beatmap")
 	}
 	status, body = request(t, s.HTTP, "GET", "/api/v2/users/1/scores/recent?mode=osu", owner.AccessToken, "", nil)
 	if status != 200 || !bytes.Contains(body, []byte(`"beatmap"`)) {
 		t.Fatalf("recent scores %d: %s", status, body)
 	}
-	status, body = request(t, s.HTTP, "GET", "/api/v2/beatmaps/11/scores", owner.AccessToken, "", nil)
-	if status != 200 || !bytes.Contains(body, []byte(`"score_count":0`)) {
-		t.Fatal("unverified scores appeared in ranked leaderboard")
+	status, _ = request(t, s.HTTP, "GET", "/api/v2/beatmaps/11/scores", owner.AccessToken, "", nil)
+	if status != 200 || len(s.Repo.leaderboardQuery.localScores) != 1 || s.Repo.leaderboardQuery.localScores[0].ID != id {
+		t.Fatal("Classic pass was not included in the leaderboard query")
+	}
+	status, _ = request(t, s.HTTP, "GET", "/api/v2/scores/"+idKey(id), owner.AccessToken, "", nil)
+	if status != 200 {
+		t.Fatal("submitted Classic score cannot be opened by ID")
 	}
 }
 
@@ -375,6 +395,82 @@ func TestUnsupportedConversionAndInvalidScore(t *testing.T) {
 		if status != 400 && status != 422 {
 			t.Fatalf("invalid score status %d", status)
 		}
+	}
+}
+
+func TestSoloSubmissionRequiresClassic(t *testing.T) {
+	s := startTestServer(t)
+	owner := issueForTest(t, s, 1)
+	id := createPlay(t, s, owner.AccessToken, 11, 0)
+	path := fmt.Sprintf("/api/v2/beatmaps/11/solo/scores/%d", id)
+	classic := scoreBody(0)
+	for _, replacement := range []string{`[]`, `[{"acronym":"HD"}]`, `[{"acronym":"CL"},{"acronym":"SV2"}]`, `[{"acronym":"CL"},{"acronym":"CL"}]`} {
+		body := strings.Replace(classic, `[{"acronym":"CL"}]`, replacement, 1)
+		status, response := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(body))
+		if status != 422 {
+			t.Fatalf("mods %s returned %d: %s", replacement, status, response)
+		}
+	}
+	for _, field := range []string{"legacy_score_id", "legacy_total_score", "classic_total_score"} {
+		body := `{"` + field + `":123456,` + classic[1:]
+		status, response := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(body))
+		if status != 422 {
+			t.Fatalf("client-supplied %s returned %d: %s", field, status, response)
+		}
+	}
+	if _, _, err := s.API.state.score(context.Background(), id); err == nil {
+		t.Fatal("a rejected submission was saved")
+	}
+	status, body := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(classic))
+	if status != 200 {
+		t.Fatalf("rejected play consumed the token: %d %s", status, body)
+	}
+}
+
+func TestClassicPracticeScoresStayInRecent(t *testing.T) {
+	s := startTestServer(t)
+	owner := issueForTest(t, s, 1)
+	classic := scoreBody(0)
+	failed := strings.Replace(strings.Replace(classic, `"passed":true`, `"passed":false`, 1), `"rank":"S"`, `"rank":"F"`, 1)
+	customMods := strings.Replace(classic, `{"acronym":"CL"}`, `{"acronym":"CL"},{"acronym":"DT","settings":{"speed_change":1.2}}`, 1)
+	for _, play := range []string{failed, customMods} {
+		id := createPlay(t, s, owner.AccessToken, 11, 0)
+		path := fmt.Sprintf("/api/v2/beatmaps/11/solo/scores/%d", id)
+		status, body := request(t, s.HTTP, "PUT", path, owner.AccessToken, "application/json", strings.NewReader(play))
+		if status != 200 || !bytes.Contains(body, []byte(`"ranked":false`)) || !bytes.Contains(body, []byte(`"classic_total_score":593379`)) {
+			t.Fatalf("Classic practice score returned %d: %s", status, body)
+		}
+	}
+	status, _ := request(t, s.HTTP, "GET", "/api/v2/beatmaps/11/scores", owner.AccessToken, "", nil)
+	if status != 200 || len(s.Repo.leaderboardQuery.localScores) != 0 {
+		t.Fatal("practice score included in the leaderboard")
+	}
+	status, body := request(t, s.HTTP, "GET", "/api/v2/users/1/scores/recent?include_fails=1", owner.AccessToken, "", nil)
+	var recent []Score
+	if status != 200 || json.Unmarshal(body, &recent) != nil || len(recent) != 2 {
+		t.Fatalf("Classic practice scores missing from recent: %d %s", status, body)
+	}
+}
+
+func TestPreviousScoreSnapshotRemainsReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	previous := `{"version":1,"next_id":1000000000001,"sessions":{},"tickets":{},
+"scores":{"1000000000001":{"id":1000000000001,"user_id":1,"beatmap_id":11,
+"ruleset_id":0,"passed":true,"total_score":987654,"mods":[],"ranked":false}},
+"submission_digests":{},"options":{},"relations":{},"favourites":{}}`
+	if err := os.WriteFile(path, []byte(previous), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := OpenState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	score, _, err := state.score(context.Background(), 1_000_000_000_001)
+	if err != nil || score.BeatmapID != 11 || score.TotalScore != 987654 {
+		t.Fatal("existing local result changed after loading the snapshot")
+	}
+	if best, err := state.classicBests(context.Background(), Beatmap{ID: 11, Checksum: strings.Repeat("a", 32)}, 0, nil); err != nil || len(best) != 0 {
+		t.Fatal("an earlier result was promoted to the Classic leaderboard")
 	}
 }
 
